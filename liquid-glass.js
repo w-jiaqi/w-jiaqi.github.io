@@ -71,24 +71,13 @@
     });
   }
 
-  // Only this tiny, static track is sampled by the shader. No screenshot library,
+  // Only the page background and these link labels are sampled by the shader.
+  // No screenshot library,
   // remote images, page capture, or cross-origin texture is needed for file://.
   function paintSource(lift) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
     ctx.fillRect(0, 0, sceneWidth, sceneHeight);
-    const width = bar.offsetWidth;
-    const height = bar.offsetHeight;
-    const gradient = ctx.createLinearGradient(0, padding, 0, padding + height);
-    gradient.addColorStop(0, 'rgba(255,255,255,.38)');
-    gradient.addColorStop(1, 'rgba(215,224,233,.38)');
-    ctx.beginPath();
-    ctx.roundRect(horizontalPadding + .5, padding + .5, width - 1, height - 1, height / 2);
-    ctx.fillStyle = gradient;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(139,156,174,.26)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     labels.forEach(label => {

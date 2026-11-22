@@ -45,7 +45,7 @@ heading {
 
 papertitle { font-weight: 600; }
 
-/* A quiet glass track. Native links remain the accessible hit targets. */
+/* Bare links at rest; the glass lens appears only during interaction. */
 .profile-links {
   position: relative;
   display: flex;
@@ -54,8 +54,6 @@ papertitle { font-weight: 600; }
   margin: 22px auto 0;
   padding: 6px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .38), rgba(215, 224, 233, .38));
-  box-shadow: 0 3px 10px rgba(40, 57, 75, .06), inset 0 0 0 1px rgba(139, 156, 174, .26), inset 0 1px 0 rgba(255, 255, 255, .95);
   font-size: 14px;
   isolation: isolate;
 }
@@ -119,13 +117,10 @@ papertitle { font-weight: 600; }
   name { font-size: 30px; }
   .profile-links a { padding-inline: 9px; }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .profile-links { background: #fff; box-shadow: inset 0 0 0 1px #a0acb7; }
-}
 @media (forced-colors: active) {
   .glass-canvas, .glass-shadow { display: none; }
-  .profile-links { border: 1px solid ButtonText; background: Canvas; }
   .profile-links a { color: LinkText; }
+  .profile-links.has-liquid-lens:not(.reduced-glass) a:focus-visible { outline: 2px solid Highlight; }
 }
 @media print {
   body { background: #fff; margin: 0; }
