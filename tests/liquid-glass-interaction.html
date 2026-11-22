@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Liquid Glass touch and page restoration checks</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 24px; color: #15212c; background: #e9edf1; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    p { max-width: 780px; margin: 0 0 14px; }
+    button { padding: 8px 16px; margin: 0 0 16px; font: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid #1769a5; outline-offset: 3px; }
+    iframe { display: block; width: min(780px, 100%); height: 410px; border: 1px solid #a0acb7; background: #f7f8fa; }
+    #results { margin: 16px 0; max-width: 780px; white-space: pre-wrap; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+    #results[data-test-status="pass"] { color: #1b573b; }
+    #results[data-test-status="fail"] { color: #9c1a1a; }
+  </style>
+</head>
+<body>
+  <h1>Liquid Glass touch and page restoration checks</h1>
+  <p>This fixture loads the actual profile page and exercises its event handlers. It checks a late touch-focus event, immediate page-transition cleanup, and real keyboard-visible focus. These synthetic sequences are regressions for the handlers; they do not replace an iPhone Safari tap-and-back check.</p>
+  <button id="run" type="button" disabled>Run checks</button>
+  <iframe id="profile" src="../index.html" title="Actual profile page under test"></iframe>
+  <pre id="results" role="status" aria-live="polite" data-test-status="loading">Loading the profile page…</pre>
+  <script>
+    (() => {
+      'use strict';
+      const frame = document.querySelector('#profile');
+      const output = document.querySelector('#results');
+      const runButton = document.querySelector('#run');
+      let running = false;
+      const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+      async function run() {
+        if (running) return;
+        running = true;
+        runButton.disabled = true;
+        const checks = [];
+        const metrics = {};
+        let testWindow, testDocument, bar, keyboardProbe;
+        function report() {
+          const passed = checks.length > 0 && checks.every(check => check.passed);
+          output.dataset.testStatus = running ? 'running' : (passed ? 'pass' : 'fail');
+          output.textContent = checks.map(check => `${check.passed ? 'PASS' : 'FAIL'} ${check.label}${check.detail ? ': ' + check.detail : ''}`).join('\n');
+          window.liquidGlassInteractionResult = { passed: !running && passed, running, checks, metrics };
+        }
+        function check(label, passed, detail = '') {
+          checks.push({ label, passed: Boolean(passed), detail });
+          report();
+        }
+        async function waitFor(predicate, description, timeout = 2500) {
+          const deadline = performance.now() + timeout;
+          while (!predicate()) {
+            if (performance.now() > deadline) throw new Error(`Timed out waiting for ${description}.`);
+            await pause(20);
+          }
+        }
+        function isHidden() {
+          return !bar.classList.contains('is-interacting') &&
+            testWindow.getComputedStyle(bar.querySelector('.glass-canvas')).visibility === 'hidden' &&
+            testWindow.getComputedStyle(bar.querySelector('.glass-shadow')).visibility === 'hidden';
+        }
+        function pageEvent(type, persisted = true) {
+          // Use the browser's actual PageTransitionEvent type and persisted flag.
+          testWindow.dispatchEvent(new testWindow.PageTransitionEvent(type, { persisted }));
+        }
+        function touch(target, type) {
+          const bounds = target.getBoundingClientRect();
+          target.dispatchEvent(new testWindow.PointerEvent(type, {
+            bubbles: true, composed: true, cancelable: true,
+            pointerId: 42, pointerType: 'touch', isPrimary: true,
+            button: 0, buttons: type === 'pointerdown' ? 1 : 0,
+            clientX: bounds.left + bounds.width / 2,
+            clientY: bounds.top + bounds.height / 2,
+          }));
+        }
+        try {
+          testWindow = frame.contentWindow;
+          testDocument = frame.contentDocument;
+          if (!testDocument) throw new Error('Serve this fixture from localhost; this browser isolates file:// iframes.');
+          bar = testDocument.querySelector('.profile-links');
+          await waitFor(() => bar?.classList.contains('has-liquid-lens'), 'profile interaction initialization');
+          const links = [...bar.querySelectorAll('a')];
+          const link = links.find(item => item.textContent.trim() === 'GitHub');
+          if (!link) throw new Error('The actual GitHub profile link was not found.');
+          metrics.renderer = bar.dataset.glassRenderer;
+          check('Actual profile interaction script initialized', true, metrics.renderer);
+          testDocument.activeElement?.blur();
+          pageEvent('pagehide');
+          check('Initial reset leaves no visible lens', isHidden());
+
+          touch(link, 'pointerdown');
+          check('Touch press activates its actual link', bar.classList.contains('is-interacting') && link.classList.contains('is-lensed'));
+          // Give the held state time to paint before releasing it.
+          await pause(100);
+          touch(link, 'pointerup');
+          check('Touch release clears the held state', !bar.classList.contains('is-pressed'));
+          check('Late touch-focus test uses an unfocused link', testDocument.activeElement !== link && !link.matches(':focus-visible'));
+          // A late focus notification must not manufacture keyboard-visible focus.
+          // Deliberately do not call link.focus() in this touch regression.
+          link.dispatchEvent(new testWindow.FocusEvent('focusin', { bubbles: true, composed: true }));
+          await waitFor(isHidden, 'released touch lens to settle');
+          await pause(120);
+          check('Late non-keyboard focus does not reopen the touch lens', isHidden() && !link.classList.contains('is-lensed'));
+
+          touch(link, 'pointerdown');
+          await pause(80);
+          check('Held state exists before pagehide', bar.classList.contains('is-interacting'));
+          pageEvent('pagehide');
+          check('pagehide hides the lens synchronously', isHidden() && !bar.classList.contains('is-pressed'));
+          await pause(120);
+          check('No suspended animation resurrects the lens after pagehide', isHidden());
+
+          touch(link, 'pointerdown');
+          await pause(80);
+          check('Restoration test has no keyboard-visible anchor focus', !links.some(item => item.matches(':focus-visible')));
+          pageEvent('pageshow', true);
+          check('Persisted pageshow clears stale held state synchronously', isHidden() && !bar.classList.contains('is-pressed'));
+          await pause(120);
+          check('Restored page remains inactive without keyboard focus', isHidden());
+
+          // A text field has a native keyboard focus indicator even after a mouse
+          // click on Run. Moving real focus from it to the anchor follows the
+          // browser's focus-visible heuristic without spoofing :focus-visible.
+          keyboardProbe = testDocument.createElement('input');
+          keyboardProbe.type = 'text';
+          keyboardProbe.setAttribute('aria-label', 'Keyboard focus test setup');
+          keyboardProbe.style.cssText = 'position:fixed;left:8px;top:8px;width:180px;z-index:10;';
+          testDocument.body.append(keyboardProbe);
+          keyboardProbe.focus({ preventScroll: true });
+          metrics.probeFocusVisible = keyboardProbe.matches(':focus-visible');
+          link.focus({ preventScroll: true });
+          metrics.linkFocusVisible = link.matches(':focus-visible');
+          keyboardProbe.remove();
+          keyboardProbe = null;
+          check('Browser gives the actual link keyboard-visible focus',
+            testDocument.activeElement === link && metrics.linkFocusVisible,
+            `setup field ${metrics.probeFocusVisible}; link ${metrics.linkFocusVisible}`);
+          if (!metrics.linkFocusVisible) {
+            throw new Error('The browser did not transfer keyboard-visible focus. Press Tab to Run checks and press Enter to rerun.');
+          }
+          await waitFor(() => bar.classList.contains('is-interacting') &&
+            Number(bar.querySelector('.glass-shadow').style.getPropertyValue('--lift')) > .95,
+            'keyboard-focused lens to materialize');
+          check('Real keyboard focus activates the lens', link.classList.contains('is-lensed'));
+          const nativeStyle = testWindow.getComputedStyle(link);
+          const lensStyle = testWindow.getComputedStyle(bar.querySelector('.glass-shadow'));
+          const hasOutline = style => style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+          const nativeOutline = hasOutline(nativeStyle);
+          const lensOutline = hasOutline(lensStyle) && lensStyle.visibility === 'visible' && lensStyle.display !== 'none';
+          check('Keyboard focus has a visible outline', nativeOutline || lensOutline,
+            nativeOutline ? `native link ${nativeStyle.outlineWidth} ${nativeStyle.outlineStyle}` : `glass ${lensStyle.outlineWidth} ${lensStyle.outlineStyle}`);
+          // Leave the final state visible for a screenshot of the keyboard ring.
+        } catch (error) {
+          check('Interaction sequence completed', false, error.message);
+        } finally {
+          keyboardProbe?.remove();
+          running = false;
+          runButton.disabled = false;
+          report();
+        }
+      }
+      runButton.addEventListener('click', run);
+      frame.addEventListener('load', () => {
+        runButton.disabled = false;
+        run();
+      });
+    })();
+  </script>
+</body>
+</html>

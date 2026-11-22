@@ -604,7 +604,13 @@ void main() {
 
   // Local adaptation: the native HTML remains visible outside the lens.
   float coverage = 1.0 - smoothstep(-0.5 * sdfGradient, 0.5 * sdfGradient, merged);
-  fragColor = vec4(outColor.rgb, coverage * u_lift);
+  // Safari can composite straight-alpha canvas pixels as additive color.
+  // Premultiply explicitly, including zero RGB outside the lens. Clamp before
+  // multiplication because LCH highlights can exceed the displayable range.
+  float alpha = clamp(coverage * u_lift, 0.0, 1.0);
+  fragColor = alpha <= 0.0
+    ? vec4(0.0)
+    : vec4(clamp(outColor.rgb, 0.0, 1.0) * alpha, alpha);
 }
 `;
   // Upstream defaults, except this small control uses a 10px optical edge and
@@ -680,7 +686,7 @@ void main() {
   function createRenderer(canvas) {
     const gl = canvas.getContext('webgl2', {
       alpha: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       antialias: false,
       depth: false,
       stencil: false,

@@ -224,6 +224,16 @@
     move();
   }
 
+  function resetInteraction() {
+    touchStart = null;
+    pointerInside = false;
+    suppressDragClick = false;
+    deactivate();
+    // Page transitions can suspend animation frames or preserve them in BFCache.
+    // Hide synchronously so returning to Safari never restores a held lens.
+    settle();
+  }
+
   bar.addEventListener('pointerenter', event => {
     pointerInside = true;
     if (event.pointerType !== 'touch') activate(nearestLink(event), event);
@@ -263,7 +273,17 @@
     else deactivate();
   });
   window.addEventListener('pointercancel', () => { touchStart = null; suppressDragClick = false; pointerInside = false; deactivate(); });
-  window.addEventListener('blur', () => { touchStart = null; pointerInside = false; deactivate(); });
+  window.addEventListener('blur', resetInteraction);
+  window.addEventListener('pagehide', resetInteraction);
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    resetInteraction();
+    const focused = focusedLink();
+    if (focused) activate(focused);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetInteraction();
+  });
   canvas.addEventListener('webglcontextlost', () => {
     renderer = null;
     bar.dataset.glassRenderer = 'native-fallback';
@@ -275,7 +295,11 @@
     if (suppressDragClick && event.detail !== 0) event.preventDefault();
     suppressDragClick = false;
   });
-  bar.addEventListener('focusin', event => { if (links.includes(event.target)) activate(event.target); });
+  bar.addEventListener('focusin', event => {
+    // A touch tap may focus its anchor after pointerup; only keyboard focus
+    // should reopen the lens. Pointerdown already handles the held touch state.
+    if (links.includes(event.target) && event.target.matches(':focus-visible')) activate(event.target);
+  });
   bar.addEventListener('focusout', () => {
     requestAnimationFrame(() => {
       const focused = focusedLink();

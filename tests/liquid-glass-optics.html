@@ -28,13 +28,15 @@
       const backdrop = document.querySelector('#filterBackdrop');
       const filtered = document.querySelector('#filterScene');
       const width = 360, height = 140;
-      const dpr = new URLSearchParams(location.search).get('dpr') === '2' ? 2 : 1;
+      const requestedDpr = Number(new URLSearchParams(location.search).get('dpr'));
+      const dpr = [1, 2, 3].includes(requestedDpr) ? requestedDpr : 1;
       const lens = { x: 100, y: 30, width: 160, height: 80, radius: 40 };
       const checks = [], metrics = { dpr };
       function check(label, passed, detail) { checks.push({ label, passed: Boolean(passed), detail }); }
       function report() {
         const passed = checks.length > 0 && checks.every(test => test.passed);
         output.dataset.testStatus = passed ? 'pass' : 'fail';
+        document.querySelector('#summary').textContent = `${checks.filter(test => test.passed).length}/${checks.length} checks passed · DPR ${dpr}`;
         output.textContent = checks.map(test => `${test.passed ? 'PASS' : 'FAIL'} ${test.label}${test.detail ? ': ' + test.detail : ''}`).join('\n');
         window.liquidGlassTestResult = { passed, checks, metrics };
       }
@@ -80,13 +82,15 @@
         if (!renderer || !renderer.gl) throw new Error('WebGL2 renderer could not initialize.');
         const gl = renderer.gl;
         check('Studio shader compiled and linked', true, 'WebGL2 context created');
+        metrics.premultipliedAlpha = gl.getContextAttributes()?.premultipliedAlpha === true;
+        check('Canvas requests premultiplied-alpha compositing', metrics.premultipliedAlpha, String(metrics.premultipliedAlpha));
         const optics = {
           refThickness: 16, refDistance: 0, refFactor: 1.4, refDispersion: 0,
           refFresnelFactor: 0, glareFactor: 0, darkEdgeFactor: 0,
           tint: [1, 1, 1, 0],
         };
-        const render = distance => {
-          const success = renderer.render({ source, width, height, dpr, lens, lift: 1, optics: { ...optics, refDistance: distance } });
+        const render = (distance, { lift = 1, material = optics } = {}) => {
+          const success = renderer.render({ source, width, height, dpr, lens, lift, optics: { ...material, refDistance: distance } });
           if (success === false) throw new Error('Renderer rejected the fixture frame.');
           const pixels = new Uint8Array(filtered.width * filtered.height * 4);
           gl.readPixels(0, 0, filtered.width, filtered.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -94,13 +98,25 @@
         };
         // Read immediately after each draw; preserveDrawingBuffer is unnecessary.
         const identity = render(0);
-        const identityError = gl.getError();
+        const glErrors = [gl.getError()];
         const refracted = render(0.018);
-        const refractionError = gl.getError();
+        glErrors.push(gl.getError());
+        // Keep the default glare and Fresnel lighting: their bright colors can
+        // exceed 1.0 before output clamping. A neutral optical frame alone
+        // cannot catch clamping after, rather than before, premultiplication.
+        const litMaterial = { ...api.defaults, refThickness: 16 };
+        const litFull = render(0.018, { material: litMaterial });
+        glErrors.push(gl.getError());
+        const partialLift = 0.35;
+        const litPartial = render(0.018, { material: litMaterial, lift: partialLift });
+        glErrors.push(gl.getError());
+        // Leave the visible fixture showing the isolated, full-lift refraction.
+        render(0.018);
+        glErrors.push(gl.getError());
         const sourcePixels = source.getContext('2d').getImageData(0, 0, source.width, source.height).data;
         const renderWidth = filtered.width, renderHeight = filtered.height;
         check('Backing pixels match requested resolution', renderWidth === width * dpr && renderHeight === height * dpr, `${renderWidth} × ${renderHeight}; DPR ${dpr}`);
-        check('Rendering and pixel readback have no GL errors', identityError === gl.NO_ERROR && refractionError === gl.NO_ERROR, `${identityError}, ${refractionError}`);
+        check('Rendering and pixel readback have no GL errors', glErrors.every(error => error === gl.NO_ERROR), glErrors.join(', '));
         if (renderWidth !== source.width || renderHeight !== source.height) throw new Error('Source and output dimensions differ.');
         // Canvas2D rows run top-down; WebGL readPixels rows run bottom-up.
         const sourceIndex = (x, y) => (y * renderWidth + x) * 4;
@@ -108,6 +124,9 @@
         let identityDifference = 0, identitySamples = 0;
         let centerDifference = 0, centerSamples = 0;
         let changedRimPixels = 0, rimPixels = 0, outsideMaxAlpha = 0;
+        let outsideMaxChannel = 0, maxRgbAboveAlpha = 0;
+        let partialScaleMaxError = 0, compositeMaxError = 0, brightRimPixels = 0;
+        const frames = [identity, refracted, litFull, litPartial];
         for (let y = 0; y < renderHeight; y++) {
           for (let x = 0; x < renderWidth; x++) {
             const depth = -signedDistance((x + 0.5) / dpr, (y + 0.5) / dpr);
@@ -125,8 +144,25 @@
               for (let c = 0; c < 3; c++) difference = Math.max(difference, Math.abs(refracted[to + c] - identity[to + c]));
               if (difference > 24) changedRimPixels++;
               rimPixels++;
+              if (litFull[to + 3] === 255 && Math.max(litFull[to], litFull[to + 1], litFull[to + 2]) >= 254) brightRimPixels++;
             }
             if (depth < -3) outsideMaxAlpha = Math.max(outsideMaxAlpha, refracted[to + 3]);
+            for (const pixels of frames) {
+              for (let c = 0; c < 3; c++) maxRgbAboveAlpha = Math.max(maxRgbAboveAlpha, pixels[to + c] - pixels[to + 3]);
+              if (depth < -3) {
+                for (let c = 0; c < 4; c++) outsideMaxChannel = Math.max(outsideMaxChannel, pixels[to + c]);
+              }
+            }
+            for (let c = 0; c < 4; c++) {
+              partialScaleMaxError = Math.max(partialScaleMaxError, Math.abs(litPartial[to + c] - litFull[to + c] * partialLift));
+            }
+            // Source-over on the actual checker backdrop must agree with a
+            // 35% fade of the full glass, including antialiased edge pixels.
+            for (let c = 0; c < 3; c++) {
+              const actual = litPartial[to + c] + sourcePixels[from + c] * (1 - litPartial[to + 3] / 255);
+              const expected = litFull[to + c] * partialLift + sourcePixels[from + c] * (1 - litFull[to + 3] * partialLift / 255);
+              compositeMaxError = Math.max(compositeMaxError, Math.abs(actual - expected));
+            }
           }
         }
         const centerAlpha = refracted[outputIndex(Math.floor(180 * dpr), Math.floor(70 * dpr)) + 3];
@@ -136,10 +172,20 @@
         metrics.rimPixels = rimPixels;
         metrics.outsideMaxAlpha = outsideMaxAlpha;
         metrics.centerAlpha = centerAlpha;
+        metrics.outsideMaxChannel = outsideMaxChannel;
+        metrics.maxRgbAboveAlpha = maxRgbAboveAlpha;
+        metrics.partialScaleMaxError = partialScaleMaxError;
+        metrics.compositeMaxError = compositeMaxError;
+        metrics.brightRimPixels = brightRimPixels;
         check('Zero refraction preserves source pixels and orientation', metrics.identityMeanChannelError < 2, `mean channel error ${metrics.identityMeanChannelError.toFixed(3)} / 255`);
         check('Curved rim actually refracts the checker pattern', changedRimPixels > 100 * dpr * dpr && changedRimPixels / rimPixels > 0.05, `${changedRimPixels} of ${rimPixels} rim pixels changed by >24 / 255`);
         check('Flat interior remains optically unchanged', metrics.centerMeanChannelError < 2, `mean channel error ${metrics.centerMeanChannelError.toFixed(3)} / 255`);
         check('Only the lens paints an opaque surface', outsideMaxAlpha === 0 && centerAlpha >= 254, `outside maximum alpha ${outsideMaxAlpha}; center alpha ${centerAlpha}`);
+        check('Transparent exterior contains zero RGB as well as alpha', outsideMaxChannel === 0, `maximum exterior RGBA channel ${outsideMaxChannel}`);
+        check('All frames contain valid premultiplied colors', maxRgbAboveAlpha <= 1, `maximum RGB above alpha ${maxRgbAboveAlpha} / 255; includes 35% lift with default glare`);
+        check('Default glare exercises bright rim pixels', brightRimPixels > 20 * dpr * dpr, `${brightRimPixels} opaque rim pixels reach 254 / 255`);
+        check('Partial lift scales the clamped full-glare RGBA', partialScaleMaxError <= 1.1, `maximum error ${partialScaleMaxError.toFixed(3)} / 255 at 35% lift`);
+        check('Partial glass composites correctly over the checker', compositeMaxError <= 2, `maximum source-over error ${compositeMaxError.toFixed(3)} / 255`);
         filtered.dataset.renderReady = 'true';
         report();
       } catch (error) {
@@ -151,7 +197,8 @@
 </head>
 <body>
   <h1>Liquid Glass Studio optical verification</h1>
-  <p>The same generated checker and text texture in both scenes. The second uses the Studio shader with reflection, tint, and glare disabled, isolating actual refraction.</p>
+  <p id="summary" role="status">Checking rendered pixels…</p>
+  <p>The same generated checker and text texture in both scenes. The visible lens isolates refraction. Additional pixel checks verify full default glare and a 35% fade use valid premultiplied colors for the iPhone compositor.</p>
   <div class="comparison">
     <figure>
       <figcaption>Source — unfiltered</figcaption>
@@ -162,7 +209,7 @@
       <div class="scene"><canvas id="filterBackdrop" aria-hidden="true"></canvas><canvas id="filterScene" aria-label="The same pattern with refracted pixels through a glass capsule"></canvas></div>
     </figure>
   </div>
-  <p class="coordinates">Both scenes: 360 × 140 CSS px. Lens: x = 100, y = 30, width = 160, height = 80, radius = 40. Texture and shader render locally without external assets. Add <code>?dpr=2</code> to verify a doubled backing resolution.</p>
+  <p class="coordinates">Both scenes: 360 × 140 CSS px. Lens: x = 100, y = 30, width = 160, height = 80, radius = 40. Texture and shader render locally without external assets. Add <code>?dpr=1</code>, <code>?dpr=2</code>, or <code>?dpr=3</code> to verify each backing resolution.</p>
   <pre id="results" role="status" aria-live="polite">Loading the local Studio renderer…</pre>
 </body>
 </html>
