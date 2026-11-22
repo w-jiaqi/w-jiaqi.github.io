@@ -22,9 +22,7 @@ td, th, tr, p, a {
 
 a {
   color: #405b72;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
+  text-decoration: none;
 }
 
 a:hover { color: #1670a1; }
