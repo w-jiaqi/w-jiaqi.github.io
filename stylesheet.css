@@ -45,27 +45,22 @@ heading {
 
 papertitle { font-weight: 600; }
 
-/* A quiet capsule at rest; one clear, raised lens follows the active link. */
+/* A quiet glass track. Native links remain the accessible hit targets. */
 .profile-links {
   position: relative;
   display: flex;
   width: max-content;
   max-width: 100%;
   margin: 22px auto 0;
-  padding: 5px;
-  border: 1px solid rgba(154, 169, 184, .28);
+  padding: 6px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .62), rgba(233, 239, 245, .42));
-  -webkit-backdrop-filter: blur(8px) saturate(135%);
-  backdrop-filter: blur(8px) saturate(135%);
-  box-shadow: 0 4px 14px rgba(40, 57, 75, .06), inset 0 1px 1px rgba(255, 255, 255, .98), inset 0 -1px 1px rgba(87, 111, 133, .08);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .38), rgba(215, 224, 233, .38));
+  box-shadow: 0 3px 10px rgba(40, 57, 75, .06), inset 0 0 0 1px rgba(139, 156, 174, .26), inset 0 1px 0 rgba(255, 255, 255, .95);
   font-size: 14px;
   isolation: isolate;
 }
-
 .profile-links a {
   position: relative;
-  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -79,99 +74,61 @@ papertitle { font-weight: 600; }
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-
-.profile-links a > span {
-  display: inline-block;
-  pointer-events: none;
-  transform: translateY(0) scale(1);
-  transition: transform .38s cubic-bezier(.22, 1.4, .36, 1), color .18s ease, text-shadow .18s ease;
-}
-
-.profile-links a.is-lensed > span {
-  color: #1769a5;
-  transform: translateY(-.5px) scale(1.09);
-  text-shadow: 0 1px 1px rgba(255, 255, 255, .85);
-}
-.profile-links.is-pressed a.is-lensed > span { transform: translateY(-.5px) scale(1.13); }
+.profile-links a > span { display: inline-block; pointer-events: none; }
 .profile-links a:focus-visible { outline: 2px solid #1769a5; outline-offset: 3px; }
-.profile-links:not(.has-liquid-lens) a:hover,
-.profile-links:not(.has-liquid-lens) a:focus-visible { background: rgba(255, 255, 255, .8); }
+.profile-links:not(.has-liquid-lens) a:hover { background: #e7edf3; color: #006edb; }
 
-.glass-lens {
-  --light-x: 40%;
-  --light-y: 15%;
+/* Studio's WebGL shader replaces only the pixels covered by the raised lens. */
+.glass-canvas {
   position: absolute;
-  z-index: 1;
+  z-index: 3;
+  pointer-events: none;
+  visibility: hidden;
+}
+.glass-shadow {
+  --lift: 0;
+  position: absolute;
+  z-index: 2;
   top: 0;
   left: 0;
-  width: 80px;
-  height: 58px;
   border-radius: 999px;
   pointer-events: none;
-  opacity: 0;
+  opacity: var(--lift);
+  box-shadow: 0 5px 14px rgba(37, 52, 68, .14), 0 1px 2px rgba(37, 52, 68, .13);
   visibility: hidden;
-  background:
-    radial-gradient(ellipse at var(--light-x) var(--light-y), rgba(255, 255, 255, .62), transparent 58%),
-    linear-gradient(145deg, rgba(255, 255, 255, .22), rgba(237, 247, 255, .06) 42%, rgba(202, 222, 238, .17) 76%, rgba(255, 255, 255, .5));
-  -webkit-backdrop-filter: blur(1.5px) saturate(155%) brightness(1.025);
-  backdrop-filter: blur(1.5px) saturate(155%) brightness(1.025);
-  box-shadow:
-    0 8px 17px rgba(39, 61, 81, .15),
-    0 2px 4px rgba(39, 61, 81, .08),
-    inset 0 1.5px 1px rgba(255, 255, 255, 1),
-    inset 1px 0 1px rgba(255, 255, 255, .75),
-    inset -1px 0 1px rgba(255, 255, 255, .6),
-    inset 0 -1.5px 1.5px rgba(72, 103, 128, .3),
-    inset 0 -4px 7px rgba(197, 220, 238, .22);
-  transition: opacity .18s ease, visibility .18s ease;
 }
-
-/* The paired light/dark rims give the lens a curved optical edge. */
-.glass-lens::before,
-.glass-lens::after { content: ""; position: absolute; pointer-events: none; border-radius: inherit; }
-.glass-lens::before {
-  inset: 0;
-  padding: 1.5px;
-  background: conic-gradient(from -35deg at var(--light-x) 50%, rgba(255, 255, 255, .96), rgba(102, 145, 174, .16) 24%, rgba(255, 255, 255, .9) 45%, rgba(127, 164, 191, .26) 64%, rgba(255, 255, 255, 1) 86%);
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
+.profile-links.is-interacting > .glass-canvas,
+.profile-links.is-interacting > .glass-shadow { visibility: visible; }
+.profile-links.has-liquid-lens:not(.reduced-glass) a:focus-visible { outline: none; }
+.profile-links:not(.reduced-glass):has(> a:focus-visible) > .glass-shadow {
+  z-index: 4;
+  outline: 2px solid #1769a5;
+  outline-offset: 4px;
 }
-.glass-lens::after {
-  inset: 3px 5px;
-  border-top: 1px solid rgba(255, 255, 255, .7);
-  border-bottom: 1px solid rgba(255, 255, 255, .5);
-  box-shadow: inset 0 1px 3px rgba(255, 255, 255, .25);
+.profile-links.reduced-glass > .glass-canvas { visibility: hidden; }
+.profile-links.reduced-glass > .glass-shadow {
+  z-index: -1;
+  background: #eaf2f8;
+  border: 1px solid #7893a8;
+  box-shadow: none;
 }
-.profile-links.is-interacting .glass-lens { opacity: 1; visibility: visible; }
+.profile-links.reduced-glass > a.is-lensed { color: #1769a5; }
 
 @media (max-width: 480px) {
   body { margin: 18px 8px; font-size: 14px; }
   name { font-size: 30px; }
   .profile-links a { padding-inline: 9px; }
 }
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .profile-links { background: #edf2f6; }
-  .glass-lens { background: linear-gradient(145deg, #fff, #e9f1f7); }
-}
-
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .profile-links { background: #fff; border-color: #a0acb7; box-shadow: none; }
-  .glass-lens { background: #eaf2f8; border: 1px solid #7893a8; box-shadow: 0 2px 4px rgba(40, 57, 75, .12); }
-  .profile-links, .glass-lens { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .glass-lens::before, .glass-lens::after { display: none; }
+  .profile-links { background: #fff; box-shadow: inset 0 0 0 1px #a0acb7; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .glass-lens, .profile-links a > span { transition: none; }
-  .profile-links a.is-lensed > span,
-  .profile-links.is-pressed a.is-lensed > span { transform: none; }
+@media (forced-colors: active) {
+  .glass-canvas, .glass-shadow { display: none; }
+  .profile-links { border: 1px solid ButtonText; background: Canvas; }
+  .profile-links a { color: LinkText; }
 }
-
 @media print {
   body { background: #fff; margin: 0; }
-  .profile-links { background: none; box-shadow: none; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .glass-lens { display: none; }
+  .profile-links { background: none; box-shadow: none; }
+  .glass-canvas, .glass-shadow { display: none; }
 }
