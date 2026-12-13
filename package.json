@@ -1,0 +1,16 @@
+{
+  "name": "jiaqi-profile",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/profile-links.jsx --bundle --minify --format=iife --jsx=automatic --target=safari16,chrome110,firefox115 --outfile=profile-links.js",
+    "test": "node --test tests/*.test.cjs"
+  },
+  "dependencies": {
+    "glisse": "1.0.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

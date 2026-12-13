@@ -3,213 +3,104 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Liquid Glass Studio optical verification</title>
+  <title>Glisse lens checks</title>
   <style>
-    * { box-sizing: border-box; }
-    body { margin: 24px; background: #e9edf1; color: #15212c; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    h1 { margin: 0 0 6px; font-size: 19px; }
-    p { margin: 0 0 18px; max-width: 744px; }
-    .comparison { display: flex; flex-wrap: wrap; gap: 0 24px; }
-    figure { margin: 0 0 20px; width: 360px; }
-    figcaption { margin: 0 0 6px; font-weight: 600; }
-    .scene { position: relative; width: 360px; height: 140px; }
-    canvas { display: block; width: 360px; height: 140px; }
-    #filterScene { position: absolute; inset: 0; }
-    #results { max-width: 744px; margin: 0; white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
-    #results[data-test-status="pass"] { color: #1b573b; }
-    #results[data-test-status="fail"] { color: #9c1a1a; }
-    .coordinates { font-size: 12px; color: #4b5b68; }
+    body { margin: 16px; font: 14px system-ui; background: #e9edf1; color: #15212c; }
+    h1 { font-size: 20px; }
+    iframe { display: block; height: 180px; border: 0; pointer-events: none; }
+    button { padding: 5px 10px; margin: 0 6px 12px 0; font: inherit; }
+    #results { white-space: pre-wrap; }
   </style>
-  <script src="../vendor/liquid-glass-renderer.js" defer></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      const output = document.querySelector('#results');
-      const source = document.querySelector('#sourceScene');
-      const backdrop = document.querySelector('#filterBackdrop');
-      const filtered = document.querySelector('#filterScene');
-      const width = 360, height = 140;
-      const requestedDpr = Number(new URLSearchParams(location.search).get('dpr'));
-      const dpr = [1, 2, 3].includes(requestedDpr) ? requestedDpr : 1;
-      const lens = { x: 100, y: 30, width: 160, height: 80, radius: 40 };
-      const checks = [], metrics = { dpr };
-      function check(label, passed, detail) { checks.push({ label, passed: Boolean(passed), detail }); }
-      function report() {
-        const passed = checks.length > 0 && checks.every(test => test.passed);
-        output.dataset.testStatus = passed ? 'pass' : 'fail';
-        document.querySelector('#summary').textContent = `${checks.filter(test => test.passed).length}/${checks.length} checks passed · DPR ${dpr}`;
-        output.textContent = checks.map(test => `${test.passed ? 'PASS' : 'FAIL'} ${test.label}${test.detail ? ': ' + test.detail : ''}`).join('\n');
-        window.liquidGlassTestResult = { passed, checks, metrics };
-      }
-      function paintScene(canvas) {
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
-        const context = canvas.getContext('2d');
-        context.scale(dpr, dpr);
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, width, height);
-        context.fillStyle = '#171717';
-        for (let y = 0; y < height; y += 10) {
-          for (let x = 0; x < width; x += 10) {
-            if ((x / 10 + y / 10) % 2 === 0) context.fillRect(x, y, 10, 10);
-          }
-        }
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 54, width, 32);
-        context.fillStyle = '#000000';
-        context.font = '600 18px Menlo, Consolas, monospace';
-        context.textAlign = 'center';
-        context.textBaseline = 'middle';
-        context.fillText('012345 · GLASS · ABCDEF', 180, 70);
-        context.fillStyle = '#ffffff';
-        context.fillRect(16, 14, 86, 16);
-        context.fillRect(257, 110, 87, 16);
-        context.fillStyle = '#000000';
-        context.font = '11px Menlo, Consolas, monospace';
-        context.fillText('TOP 012345', 59, 22);
-        context.fillText('BOTTOM 6789', 300.5, 118);
-      }
-      function signedDistance(x, y) {
-        const qx = Math.abs(x - lens.x - lens.width / 2) - (lens.width / 2 - lens.radius);
-        const qy = Math.abs(y - lens.y - lens.height / 2) - (lens.height / 2 - lens.radius);
-        return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - lens.radius;
-      }
-      paintScene(source);
-      paintScene(backdrop);
-      try {
-        const api = window.LiquidGlassStudio;
-        if (!api) throw new Error('Local Studio renderer did not load.');
-        const renderer = api.createRenderer(filtered);
-        if (!renderer || !renderer.gl) throw new Error('WebGL2 renderer could not initialize.');
-        const gl = renderer.gl;
-        check('Studio shader compiled and linked', true, 'WebGL2 context created');
-        metrics.premultipliedAlpha = gl.getContextAttributes()?.premultipliedAlpha === true;
-        check('Canvas requests premultiplied-alpha compositing', metrics.premultipliedAlpha, String(metrics.premultipliedAlpha));
-        const optics = {
-          refThickness: 16, refDistance: 0, refFactor: 1.4, refDispersion: 0,
-          refFresnelFactor: 0, glareFactor: 0, darkEdgeFactor: 0,
-          tint: [1, 1, 1, 0],
-        };
-        const render = (distance, { lift = 1, material = optics } = {}) => {
-          const success = renderer.render({ source, width, height, dpr, lens, lift, optics: { ...material, refDistance: distance } });
-          if (success === false) throw new Error('Renderer rejected the fixture frame.');
-          const pixels = new Uint8Array(filtered.width * filtered.height * 4);
-          gl.readPixels(0, 0, filtered.width, filtered.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-          return pixels;
-        };
-        // Read immediately after each draw; preserveDrawingBuffer is unnecessary.
-        const identity = render(0);
-        const glErrors = [gl.getError()];
-        const refracted = render(0.018);
-        glErrors.push(gl.getError());
-        // Keep the default glare and Fresnel lighting: their bright colors can
-        // exceed 1.0 before output clamping. A neutral optical frame alone
-        // cannot catch clamping after, rather than before, premultiplication.
-        const litMaterial = { ...api.defaults, refThickness: 16 };
-        const litFull = render(0.018, { material: litMaterial });
-        glErrors.push(gl.getError());
-        const partialLift = 0.35;
-        const litPartial = render(0.018, { material: litMaterial, lift: partialLift });
-        glErrors.push(gl.getError());
-        // Leave the visible fixture showing the isolated, full-lift refraction.
-        render(0.018);
-        glErrors.push(gl.getError());
-        const sourcePixels = source.getContext('2d').getImageData(0, 0, source.width, source.height).data;
-        const renderWidth = filtered.width, renderHeight = filtered.height;
-        check('Backing pixels match requested resolution', renderWidth === width * dpr && renderHeight === height * dpr, `${renderWidth} × ${renderHeight}; DPR ${dpr}`);
-        check('Rendering and pixel readback have no GL errors', glErrors.every(error => error === gl.NO_ERROR), glErrors.join(', '));
-        if (renderWidth !== source.width || renderHeight !== source.height) throw new Error('Source and output dimensions differ.');
-        // Canvas2D rows run top-down; WebGL readPixels rows run bottom-up.
-        const sourceIndex = (x, y) => (y * renderWidth + x) * 4;
-        const outputIndex = (x, y) => ((renderHeight - 1 - y) * renderWidth + x) * 4;
-        let identityDifference = 0, identitySamples = 0;
-        let centerDifference = 0, centerSamples = 0;
-        let changedRimPixels = 0, rimPixels = 0, outsideMaxAlpha = 0;
-        let outsideMaxChannel = 0, maxRgbAboveAlpha = 0;
-        let partialScaleMaxError = 0, compositeMaxError = 0, brightRimPixels = 0;
-        const frames = [identity, refracted, litFull, litPartial];
-        for (let y = 0; y < renderHeight; y++) {
-          for (let x = 0; x < renderWidth; x++) {
-            const depth = -signedDistance((x + 0.5) / dpr, (y + 0.5) / dpr);
-            const from = sourceIndex(x, y), to = outputIndex(x, y);
-            if (depth > 3) {
-              for (let c = 0; c < 3; c++) identityDifference += Math.abs(identity[to + c] - sourcePixels[from + c]);
-              identitySamples += 3;
-            }
-            if (depth > 20) {
-              for (let c = 0; c < 3; c++) centerDifference += Math.abs(refracted[to + c] - identity[to + c]);
-              centerSamples += 3;
-            }
-            if (depth > 2 && depth < 14) {
-              let difference = 0;
-              for (let c = 0; c < 3; c++) difference = Math.max(difference, Math.abs(refracted[to + c] - identity[to + c]));
-              if (difference > 24) changedRimPixels++;
-              rimPixels++;
-              if (litFull[to + 3] === 255 && Math.max(litFull[to], litFull[to + 1], litFull[to + 2]) >= 254) brightRimPixels++;
-            }
-            if (depth < -3) outsideMaxAlpha = Math.max(outsideMaxAlpha, refracted[to + 3]);
-            for (const pixels of frames) {
-              for (let c = 0; c < 3; c++) maxRgbAboveAlpha = Math.max(maxRgbAboveAlpha, pixels[to + c] - pixels[to + 3]);
-              if (depth < -3) {
-                for (let c = 0; c < 4; c++) outsideMaxChannel = Math.max(outsideMaxChannel, pixels[to + c]);
-              }
-            }
-            for (let c = 0; c < 4; c++) {
-              partialScaleMaxError = Math.max(partialScaleMaxError, Math.abs(litPartial[to + c] - litFull[to + c] * partialLift));
-            }
-            // Source-over on the actual checker backdrop must agree with a
-            // 35% fade of the full glass, including antialiased edge pixels.
-            for (let c = 0; c < 3; c++) {
-              const actual = litPartial[to + c] + sourcePixels[from + c] * (1 - litPartial[to + 3] / 255);
-              const expected = litFull[to + c] * partialLift + sourcePixels[from + c] * (1 - litFull[to + 3] * partialLift / 255);
-              compositeMaxError = Math.max(compositeMaxError, Math.abs(actual - expected));
-            }
-          }
-        }
-        const centerAlpha = refracted[outputIndex(Math.floor(180 * dpr), Math.floor(70 * dpr)) + 3];
-        metrics.identityMeanChannelError = identityDifference / identitySamples;
-        metrics.centerMeanChannelError = centerDifference / centerSamples;
-        metrics.changedRimPixels = changedRimPixels;
-        metrics.rimPixels = rimPixels;
-        metrics.outsideMaxAlpha = outsideMaxAlpha;
-        metrics.centerAlpha = centerAlpha;
-        metrics.outsideMaxChannel = outsideMaxChannel;
-        metrics.maxRgbAboveAlpha = maxRgbAboveAlpha;
-        metrics.partialScaleMaxError = partialScaleMaxError;
-        metrics.compositeMaxError = compositeMaxError;
-        metrics.brightRimPixels = brightRimPixels;
-        check('Zero refraction preserves source pixels and orientation', metrics.identityMeanChannelError < 2, `mean channel error ${metrics.identityMeanChannelError.toFixed(3)} / 255`);
-        check('Curved rim actually refracts the checker pattern', changedRimPixels > 100 * dpr * dpr && changedRimPixels / rimPixels > 0.05, `${changedRimPixels} of ${rimPixels} rim pixels changed by >24 / 255`);
-        check('Flat interior remains optically unchanged', metrics.centerMeanChannelError < 2, `mean channel error ${metrics.centerMeanChannelError.toFixed(3)} / 255`);
-        check('Only the lens paints an opaque surface', outsideMaxAlpha === 0 && centerAlpha >= 254, `outside maximum alpha ${outsideMaxAlpha}; center alpha ${centerAlpha}`);
-        check('Transparent exterior contains zero RGB as well as alpha', outsideMaxChannel === 0, `maximum exterior RGBA channel ${outsideMaxChannel}`);
-        check('All frames contain valid premultiplied colors', maxRgbAboveAlpha <= 1, `maximum RGB above alpha ${maxRgbAboveAlpha} / 255; includes 35% lift with default glare`);
-        check('Default glare exercises bright rim pixels', brightRimPixels > 20 * dpr * dpr, `${brightRimPixels} opaque rim pixels reach 254 / 255`);
-        check('Partial lift scales the clamped full-glare RGBA', partialScaleMaxError <= 1.1, `maximum error ${partialScaleMaxError.toFixed(3)} / 255 at 35% lift`);
-        check('Partial glass composites correctly over the checker', compositeMaxError <= 2, `maximum source-over error ${compositeMaxError.toFixed(3)} / 255`);
-        filtered.dataset.renderReady = 'true';
-        report();
-      } catch (error) {
-        check('Fixture initialization and rendering', false, error.message);
-        report();
-      }
-    });
-  </script>
 </head>
 <body>
-  <h1>Liquid Glass Studio optical verification</h1>
-  <p id="summary" role="status">Checking rendered pixels…</p>
-  <p>The same generated checker and text texture in both scenes. The visible lens isolates refraction. Additional pixel checks verify full default glare and a 35% fade use valid premultiplied colors for the iPhone compositor.</p>
-  <div class="comparison">
-    <figure>
-      <figcaption>Source — unfiltered</figcaption>
-      <div class="scene"><canvas id="sourceScene" aria-label="Unfiltered black and white checker pattern and text"></canvas></div>
-    </figure>
-    <figure>
-      <figcaption>Filtered — Studio WebGL2 shader</figcaption>
-      <div class="scene"><canvas id="filterBackdrop" aria-hidden="true"></canvas><canvas id="filterScene" aria-label="The same pattern with refracted pixels through a glass capsule"></canvas></div>
-    </figure>
-  </div>
-  <p class="coordinates">Both scenes: 360 × 140 CSS px. Lens: x = 100, y = 30, width = 160, height = 80, radius = 40. Texture and shader render locally without external assets. Add <code>?dpr=1</code>, <code>?dpr=2</code>, or <code>?dpr=3</code> to verify each backing resolution.</p>
-  <pre id="results" role="status" aria-live="polite">Loading the local Studio renderer…</pre>
+  <h1>Glisse lens checks</h1>
+  <div id="controls"></div>
+  <iframe title="Desktop" width="720" src="../index.html"></iframe>
+  <p>Phone widths</p>
+  <iframe title="Phone" width="402" src="../index.html"></iframe>
+  <br>
+  <iframe title="Small phone" width="320" src="../index.html"></iframe>
+  <pre id="results" role="status">Loading…</pre>
+  <script>
+    const frames = Array.from(document.querySelectorAll('iframe'));
+    const results = document.querySelector('#results');
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const checks = [];
+    function check(name, ok) {
+      checks.push({ name, ok });
+      results.textContent = checks.map(({ name, ok }) => (ok ? 'PASS ' : 'FAIL ') + name).join('\n');
+    }
+
+    function show(index) {
+      for (const frame of frames) {
+        const win = frame.contentWindow;
+        const row = frame.contentDocument.querySelector('.profile-labels');
+        const target = row.children[index];
+        if (!target) {
+          win.dispatchEvent(new win.PageTransitionEvent('pagehide'));
+          continue;
+        }
+        const rect = target.getBoundingClientRect();
+        target.dispatchEvent(new win.PointerEvent('pointermove', {
+          pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true,
+          clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2
+        }));
+      }
+    }
+
+    async function run() {
+      // A frame can finish loading before React has committed its first render.
+      const rows = await Promise.all(frames.map(async frame => {
+        const deadline = performance.now() + 5000;
+        while (!frame.contentDocument?.querySelector('.profile-labels')) {
+          if (performance.now() > deadline) throw new Error('Profile links did not mount in ' + frame.title);
+          await pause(20);
+        }
+        return frame.contentDocument.querySelector('.profile-labels');
+      }));
+      rows.forEach((row, i) => {
+        const nav = row.parentElement;
+        const win = frames[i].contentWindow;
+        win.scrollTo(0, nav.getBoundingClientRect().top + win.scrollY - 64);
+        check(frames[i].title + ' starts with bare links', !nav.querySelector('.lg-glass') &&
+          win.getComputedStyle(nav).boxShadow === 'none');
+      });
+      for (let i = 0; i < 4; i++) {
+        show(i);
+        await pause(550);
+        rows.forEach((row, n) => {
+          const nav = row.parentElement;
+          const link = row.children[i];
+          const glass = nav.querySelector('.profile-lens.lg-glass[data-variant="clear"]');
+          const a = link.getBoundingClientRect();
+          const g = glass.getBoundingClientRect();
+          const name = frames[n].title + ' / ' + link.textContent;
+          const aligned = Math.abs(g.left + g.width / 2 - a.left - a.width / 2) < 1 &&
+            Math.abs(g.top + g.height / 2 - a.top - a.height / 2) < 1;
+          const win = frames[n].contentWindow;
+          check(name + ' fits its label, has a rim and leaves the link clickable',
+            aligned && g.width >= a.width && g.width <= a.width + 18 &&
+            glass.hasAttribute('data-rim') && win.getComputedStyle(glass).pointerEvents === 'none' &&
+            win.document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2)?.closest('a') === link);
+          const contained = Array.from(nav.querySelectorAll('canvas')).every(canvas => glass.contains(canvas));
+          check(name + ' stays within the page', contained && g.left >= 0 && g.right <= win.innerWidth &&
+            win.document.documentElement.scrollWidth <= win.innerWidth);
+        });
+      }
+      show(-1);
+      check('Resting state releases every lens', rows.every(row => !row.parentElement.querySelector('.profile-lens')));
+      results.dataset.testStatus = checks.every(check => check.ok) ? 'pass' : 'fail';
+      ['Rest', ...Array.from(rows[0].children, link => link.textContent)].forEach((label, i) => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.onclick = () => show(i - 1);
+        document.querySelector('#controls').append(button);
+      });
+    }
+    window.addEventListener('load', () => run().catch(error => {
+      results.dataset.testStatus = 'fail';
+      results.textContent += '\n' + error;
+    }));
+  </script>
 </body>
 </html>
