@@ -4,7 +4,9 @@ My personal website!!!!
 
 ## Profile links
 
-Open `index.html` directly to preview the site. Edit the four link labels and destinations in the HTML. The [React component](src/profile-links.jsx) reads those links and uses [Glisse](https://glisse.kelvinzhang.com/) to draw a single clear lens on hover, press or keyboard focus. The links work without JavaScript.
+Open `index.html` directly to preview the site. The [React component](src/profile-links.jsx) reads the four links from the HTML and displays them in a [Glisse](https://glisse.kelvinzhang.com/) tab bar. Hover raises the same lens as a press and follows the cursor continuously between the links. Leaving the links clears the lens and leaves no selection. A tap or drag opens the selected link on release. The links also work without JavaScript.
+
+Glisse 1.0.2 exposes selection through React and handles lens lift internally. The build uses the system `patch` command to apply [a small extension](src/glisse-hover.patch) to a temporary copy of Glisse. This lets bars with `data-lift-on-hover` share Glisse’s press animation without simulating clicks. Recheck the patch when upgrading Glisse.
 
 After editing the component, run `npm ci` and `npm run build` with Node.js 20 or newer. Commit the generated `profile-links.js` with the source so GitHub Pages and local previews can load it without a build step. The bundle includes [Glisse](vendor/GLISSE-LICENSE.txt) and [React, React DOM and Scheduler](vendor/REACT-LICENSE.txt).
 

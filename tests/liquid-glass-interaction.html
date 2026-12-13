@@ -19,7 +19,7 @@
 </head>
 <body>
   <h1>Glisse contact link interaction checks</h1>
-  <p>These checks exercise touch, drag, cancellation, page restoration, and keyboard focus on the actual profile page. Synthetic input complements a manual iPhone Safari tap-and-back check.</p>
+  <p>These checks exercise hover, touch, drag, cancellation, window blur, and keyboard focus on the actual profile page. Synthetic input complements a manual iPhone Safari tap-and-back check.</p>
   <button id="run" type="button" disabled>Run checks</button>
   <iframe id="profile" src="../index.html" title="Actual profile page under test"></iframe>
   <pre id="results" role="status" aria-live="polite" data-test-status="loading">Loading the profile page…</pre>
@@ -40,7 +40,14 @@
         frame.style.pointerEvents = 'none';
         const checks = [];
         const metrics = {};
-        let testWindow, testDocument, bar, labels, keyboardProbe;
+        let testWindow, testDocument, bar, lens, keyboardProbe;
+        const clicks = [];
+        function interceptClick(event) {
+          const link = event.target.closest?.('a[href]');
+          if (!link) return;
+          event.preventDefault();
+          clicks.push(link.getAttribute('href'));
+        }
         function report() {
           const passed = checks.length > 0 && checks.every(check => check.passed);
           output.dataset.testStatus = running ? 'running' : (passed ? 'pass' : 'fail');
@@ -58,116 +65,172 @@
             await pause(20);
           }
         }
-        const lens = () => bar.querySelector('.profile-lens.lg-glass');
-        const isPressed = () => labels.classList.contains('is-pressed');
-        const isHidden = () => !lens() && !isPressed() && !labels.querySelector('a.is-lensed');
-        function isActive(link) {
-          const glass = lens();
-          if (!glass || !link.classList.contains('is-lensed')) return false;
-          const style = testWindow.getComputedStyle(glass);
-          return glass.getBoundingClientRect().width > 0 && style.visibility === 'visible' && Number(style.opacity) > 0;
+        const unselected = () => !bar.querySelector(':scope > .lg-tab-labels > [data-selected]');
+        const lifted = () => bar.hasAttribute('data-lifted');
+        const settled = () => !lifted() && !bar.hasAttribute('data-lensing') && bar.hasAttribute('data-hidden') &&
+          Number(testWindow.getComputedStyle(lens).opacity) === 0;
+        function centerX(element) {
+          const { left, right } = element.getBoundingClientRect();
+          return (left + right) / 2;
         }
-        function pageEvent(type, persisted = true) {
-          // Use the browser's actual PageTransitionEvent type and persisted flag.
-          testWindow.dispatchEvent(new testWindow.PageTransitionEvent(type, { persisted }));
-        }
-        function touch(target, type, position = target) {
-          const bounds = position.getBoundingClientRect();
+        function pointer(target, type, x = centerX(target), pointerType = 'touch', pressed = false) {
+          const bounds = target.getBoundingClientRect();
           target.dispatchEvent(new testWindow.PointerEvent(type, {
-            bubbles: true, composed: true, cancelable: true,
-            pointerId: 42, pointerType: 'touch', isPrimary: true,
-            button: type === 'pointermove' ? -1 : 0,
-            buttons: type === 'pointerdown' || type === 'pointermove' ? 1 : 0,
-            clientX: bounds.left + bounds.width / 2,
+            bubbles: type !== 'pointerleave', composed: true, cancelable: true,
+            pointerId: pointerType === 'touch' ? 42 : 1, pointerType, isPrimary: true,
+            button: type === 'pointerdown' || type === 'pointerup' ? 0 : -1,
+            buttons: type === 'pointerdown' || (type === 'pointermove' && (pressed || pointerType === 'touch')) ? 1 : 0,
+            clientX: x,
             clientY: bounds.top + bounds.height / 2,
           }));
         }
         async function hold(link) {
-          touch(link, 'pointerdown');
-          await waitFor(() => isPressed() && isActive(link), 'held Glisse lens');
+          pointer(link, 'pointerdown');
+          await waitFor(() => lifted() && bar.hasAttribute('data-lensing'), 'Glisse to lift the lens');
         }
-        // Observe the result after React's delegated handlers, then cancel the
-        // native default even for an ordinary click. Never follow a test link.
-        function clickSuppressed(link) {
-          const event = new testWindow.PointerEvent('click', {
-            bubbles: true, composed: true, cancelable: true, detail: 1,
-            pointerId: 42, pointerType: 'touch', isPrimary: true,
-          });
-          let prevented;
-          const observe = click => {
-            prevented = click.defaultPrevented;
-            click.preventDefault();
-          };
-          testWindow.addEventListener('click', observe);
+        const mouse = (target, type, x, pressed) => pointer(target, type, x, 'mouse', pressed);
+        function leave(link) {
+          mouse(link, 'pointerout');
+          mouse(bar, 'pointerleave');
+        }
+        async function liftedShape(expectedX) {
+          // Require consecutive samples so a moving lens cannot pass simply by
+          // crossing the desired point on its way to a snapped tab center.
+          let stable = 0;
+          await waitFor(() => {
+            const aligned = lifted() && bar.hasAttribute('data-lensing') && !bar.hasAttribute('data-hidden') &&
+              Number(lens.style.getPropertyValue('--lg-lift')) > 0.995 &&
+              Number(testWindow.getComputedStyle(lens).opacity) > 0.99 && Math.abs(centerX(lens) - expectedX) < 1;
+            stable = aligned ? stable + 1 : 0;
+            return stable >= 3;
+          }, `a fully lifted lens centered at x=${expectedX.toFixed(1)}`);
+          const { width, height } = lens.getBoundingClientRect();
+          return { x: centerX(lens), width, height, radius: testWindow.getComputedStyle(lens).borderTopLeftRadius };
+        }
+        async function withSyntheticCapture(runDrag) {
+          // Only a real browser pointer can acquire capture. Stub that one
+          // method on the iframe's bar for the duration of the simulated drag.
+          const capture = Object.getOwnPropertyDescriptor(bar, 'setPointerCapture');
           try {
-            link.dispatchEvent(event);
+            Object.defineProperty(bar, 'setPointerCapture', { configurable: true, value() {} });
+            await runDrag();
           } finally {
-            testWindow.removeEventListener('click', observe);
+            if (capture) Object.defineProperty(bar, 'setPointerCapture', capture);
+            else delete bar.setPointerCapture;
           }
-          return prevented ?? event.defaultPrevented;
         }
         try {
           testWindow = frame.contentWindow;
           testDocument = frame.contentDocument;
           if (!testDocument) throw new Error('Serve this fixture from localhost; this browser isolates file:// iframes.');
-          await waitFor(() => testDocument.querySelector('.profile-links .profile-labels a'), 'Glisse profile initialization');
-          bar = testDocument.querySelector('.profile-links');
-          labels = bar.querySelector('.profile-labels');
-          const links = [...labels.querySelectorAll('a[href]')];
-          const link = links.find(item => item.textContent.trim() === 'GitHub');
-          const neighbor = links.find(item => item.textContent.trim() === 'Google Scholar');
-          if (!link || !neighbor) throw new Error('The actual GitHub and Scholar links were not found.');
-          check('All four profile links retain native destinations', links.length === 4);
-          testDocument.activeElement?.blur();
-          pageEvent('pagehide');
-          check('Initial reset leaves no visible lens', isHidden());
+          // Keep all link clicks inside this test. Allow Glisse to process the
+          // click so we can check both the resting state and the destination.
+          testWindow.addEventListener('click', interceptClick, true);
+          await waitFor(() => testDocument.querySelector('.profile-links .lg-tab-bar[data-ready]'), 'Glisse TabBar initialization');
+          bar = testDocument.querySelector('.profile-links .lg-tab-bar');
+          lens = bar.querySelector('.lg-tab-lens');
+          const links = [...bar.querySelectorAll(':scope > .lg-tab-labels > a.lg-tab[href]')];
+          const expected = [
+            'mailto:jiaqi.wa@outlook.com',
+            'https://scholar.google.com/citations?user=7R-EU-IAAAAJ&hl=en',
+            'https://github.com/w-jiaqi',
+            'https://x.com/JiaqiWang_',
+          ];
+          const [email, scholar, github, twitter] = links;
+          metrics.destinations = links.map(a => a.getAttribute('href'));
+          check('All four native tabs retain their destinations and order',
+            links.length === expected.length && expected.every((href, index) => metrics.destinations[index] === href));
+          const labels = ['Email', 'Google Scholar', 'GitHub', 'Twitter'];
+          check('All tabs show their full text without icons', !bar.hasAttribute('data-icons') &&
+            links.every((link, index) => link.textContent.trim() === labels[index] && !link.querySelector('svg, img')));
+          // Glisse clears hover on resize. Let its first ResizeObserver delivery
+          // finish before moving the pointer into the bar.
+          if (!testDocument.hidden) {
+            await new Promise(resolve => testWindow.requestAnimationFrame(() => testWindow.requestAnimationFrame(resolve)));
+          }
+          await waitFor(settled, 'the lens to start hidden');
+          check('No link is selected and no lens is visible on load', unselected() && settled());
 
-          await hold(link);
-          metrics.renderer = lens().className;
-          check('Touch press activates Glisse on its actual link', isActive(link), metrics.renderer);
-          touch(link, 'pointerup');
-          await waitFor(() => !isPressed(), 'touch release');
-          check('Touch release clears the held state', !isPressed());
-          check('Late touch-focus test uses an unfocused link', testDocument.activeElement !== link && !link.matches(':focus-visible'));
-          // A late focus notification must not manufacture keyboard-visible focus.
-          // Deliberately do not call link.focus() in this touch regression.
-          link.dispatchEvent(new testWindow.FocusEvent('focusin', { bubbles: true, composed: true }));
-          await waitFor(isHidden, 'released touch lens to settle');
-          await pause(120);
-          check('Late non-keyboard focus does not reopen the touch lens', isHidden() && !link.classList.contains('is-lensed'));
+          const step = centerX(github) - centerX(scholar);
+          mouse(email, 'pointerover', centerX(email) - 0.3 * step);
+          await liftedShape(centerX(email));
+          check('The lifted lens stops at the first tab center', unselected() && clicks.length === 0);
 
-          await hold(link);
-          touch(link, 'pointercancel');
-          await waitFor(isHidden, 'canceled lens to unmount');
-          check('Pointer cancellation clears selection and removes the lens', isHidden());
+          // Two distinct positions within each tab rule out a tab-by-tab hover.
+          metrics.positions = [];
+          for (const fraction of [0.2, 0.4, 0.6, 0.8]) {
+            const x = centerX(scholar) + step * fraction;
+            mouse(fraction < 0.5 ? scholar : github, 'pointermove', x);
+            const shape = await liftedShape(x);
+            metrics.positions.push({ expected: x, actual: shape.x });
+            if (fraction === 0.4) metrics.hover = shape;
+            check(`Stationary hover follows the pointer ${fraction * 100}% from Scholar to GitHub`,
+              unselected() && clicks.length === 0 && Math.abs(shape.x - x) < 1);
+          }
+          mouse(twitter, 'pointermove', centerX(twitter) + 0.3 * step);
+          await liftedShape(centerX(twitter));
+          check('The lifted lens stops at the last tab center', unselected() && clicks.length === 0);
+          leave(twitter);
+          await waitFor(settled, 'the hover lens to disappear after leaving');
+          check('Leaving Twitter clears the lens without selecting or opening a link', unselected() && clicks.length === 0);
 
-          await hold(link);
-          // Touch capture keeps the original target while coordinates move.
-          touch(link, 'pointermove', neighbor);
-          await waitFor(() => isActive(neighbor), 'drag to the neighboring link');
-          check('Touch drag moves the lens without selecting two links', !link.classList.contains('is-lensed'));
-          touch(link, 'pointerup', neighbor);
-          check('A drag suppresses navigation on the original link', clickSuppressed(link));
-          await waitFor(isHidden, 'dragged lens to unmount');
-          await hold(link);
-          touch(link, 'pointerup');
-          check('The next ordinary tap can still navigate', !clickSuppressed(link));
-          await waitFor(isHidden, 'tapped lens to unmount');
+          // Compare hover to Glisse's mouse drag at the same off-center point.
+          await withSyntheticCapture(async () => {
+            const x = centerX(scholar) + 0.4 * step;
+            mouse(scholar, 'pointerdown');
+            mouse(scholar, 'pointermove', x, true);
+            metrics.drag = await liftedShape(x);
+            check('Hover matches a held drag in position, size and curvature', unselected() &&
+              Math.abs(metrics.hover.x - metrics.drag.x) < 1 &&
+              Math.abs(metrics.hover.width - metrics.drag.width) < 1 &&
+              Math.abs(metrics.hover.height - metrics.drag.height) < 1 &&
+              metrics.hover.radius === metrics.drag.radius);
+            mouse(bar, 'pointercancel', x);
+          });
+          await waitFor(settled, 'canceled mouse drag to settle');
+          check('Canceling a mouse drag leaves no selection and opens no link', unselected() && clicks.length === 0);
 
-          await hold(link);
-          check('Held state exists before pagehide', isActive(link));
-          pageEvent('pagehide');
-          check('pagehide hides the lens synchronously', isHidden());
-          await pause(120);
-          check('No suspended animation resurrects the lens after pagehide', isHidden());
+          // No delay between hover and press. Glisse issues the anchor click on release.
+          mouse(twitter, 'pointerover');
+          mouse(twitter, 'pointerdown');
+          mouse(twitter, 'pointerup');
+          leave(twitter);
+          await waitFor(settled, 'Twitter click to settle');
+          check('A click immediately after hover opens Twitter once and leaves no selection',
+            unselected() && clicks.length === 1 && clicks[0] === expected[3]);
 
-          await hold(link);
-          check('Restoration test has no keyboard-visible anchor focus', !links.some(item => item.matches(':focus-visible')));
-          pageEvent('pageshow', true);
-          check('Persisted pageshow clears stale held state synchronously', isHidden());
-          await pause(120);
-          check('Restored page remains inactive without keyboard focus', isHidden());
+          clicks.length = 0;
+          await hold(scholar);
+          check('A touch lifts the glass without opening or selecting a link', unselected() && lifted() && clicks.length === 0);
+          pointer(scholar, 'pointerup');
+          await waitFor(settled, 'Google Scholar tap to settle');
+          check('Releasing a tap opens only the touched destination and clears the lens',
+            unselected() && clicks.length === 1 && clicks[0] === expected[1]);
 
+          clicks.length = 0;
+          await hold(github);
+          pointer(github, 'pointercancel');
+          await waitFor(settled, 'canceled touch to settle');
+          check('Canceled touches leave no selection and open no link', unselected() && clicks.length === 0);
+
+          await withSyntheticCapture(async () => {
+            await hold(github);
+            pointer(github, 'pointermove', centerX(twitter));
+            check('Dragging the lens does not activate a link early', unselected() && lifted() && clicks.length === 0);
+            pointer(bar, 'pointerup', centerX(twitter));
+            await waitFor(settled, 'touch drag to settle');
+            check('Dragging from GitHub opens only the release destination',
+              unselected() && clicks.length === 1 && clicks[0] === expected[3]);
+          });
+
+          clicks.length = 0;
+          await hold(scholar);
+          testWindow.dispatchEvent(new testWindow.Event('blur'));
+          await waitFor(settled, 'window blur to reset the lens');
+          pointer(scholar, 'pointerup');
+          check('Window blur cancels the held gesture and ignores a stale release', settled() && unselected() && clicks.length === 0);
+
+          const link = github;
           // A text field has a native keyboard focus indicator even after a mouse
           // click on Run. Moving real focus from it to the anchor follows the
           // browser's focus-visible heuristic without spoofing :focus-visible.
@@ -188,8 +251,8 @@
           if (!metrics.linkFocusVisible) {
             throw new Error('The browser did not transfer keyboard-visible focus. Press Tab to Run checks and press Enter to rerun.');
           }
-          await waitFor(() => isActive(link), 'keyboard-focused lens to materialize');
-          check('Real keyboard focus activates the lens', isActive(link));
+          await pause(20);
+          check('Keyboard focus neither selects a link nor lifts the glass', settled() && unselected() && clicks.length === 0);
           const nativeStyle = testWindow.getComputedStyle(link);
           check('Keyboard focus has a visible native outline',
             nativeStyle.outlineStyle !== 'none' && parseFloat(nativeStyle.outlineWidth) > 0,
@@ -198,6 +261,7 @@
         } catch (error) {
           check('Interaction sequence completed', false, error.message);
         } finally {
+          testWindow?.removeEventListener('click', interceptClick, true);
           keyboardProbe?.remove();
           running = false;
           frame.style.pointerEvents = '';
@@ -205,7 +269,11 @@
           report();
         }
       }
-      runButton.addEventListener('click', run);
+      // Re-run from a fresh page so the initial resting state is testable.
+      runButton.addEventListener('click', () => {
+        runButton.disabled = true;
+        frame.src = frame.src;
+      });
       frame.addEventListener('load', () => {
         runButton.disabled = false;
         run();

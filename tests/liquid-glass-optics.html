@@ -31,19 +31,17 @@
       results.textContent = checks.map(({ name, ok }) => (ok ? 'PASS ' : 'FAIL ') + name).join('\n');
     }
 
-    function show(index) {
+    // Glisse briefly appends an inert copy while warming up its lens.
+    const linksIn = row => [...row.querySelectorAll(':scope > .lg-tab-labels > a.lg-tab')];
+
+    function show(index, fraction = 0) {
       for (const frame of frames) {
         const win = frame.contentWindow;
-        const row = frame.contentDocument.querySelector('.profile-labels');
-        const target = row.children[index];
-        if (!target) {
-          win.dispatchEvent(new win.PageTransitionEvent('pagehide'));
-          continue;
-        }
+        const target = linksIn(frame.contentDocument.querySelector('.profile-links > .lg-tab-bar'))[index];
         const rect = target.getBoundingClientRect();
         target.dispatchEvent(new win.PointerEvent('pointermove', {
           pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true,
-          clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2
+          clientX: rect.left + rect.width * (.5 + fraction), clientY: rect.top + rect.height / 2
         }));
       }
     }
@@ -52,48 +50,76 @@
       // A frame can finish loading before React has committed its first render.
       const rows = await Promise.all(frames.map(async frame => {
         const deadline = performance.now() + 5000;
-        while (!frame.contentDocument?.querySelector('.profile-labels')) {
+        while (!frame.contentDocument?.querySelector('.profile-links .lg-tab-bar[data-ready]')) {
           if (performance.now() > deadline) throw new Error('Profile links did not mount in ' + frame.title);
           await pause(20);
         }
-        return frame.contentDocument.querySelector('.profile-labels');
+        return frame.contentDocument.querySelector('.profile-links .lg-tab-bar');
       }));
       rows.forEach((row, i) => {
         const nav = row.parentElement;
         const win = frames[i].contentWindow;
         win.scrollTo(0, nav.getBoundingClientRect().top + win.scrollY - 64);
-        check(frames[i].title + ' starts with bare links', !nav.querySelector('.lg-glass') &&
-          win.getComputedStyle(nav).boxShadow === 'none');
+        const above = row.getBoundingClientRect().top - nav.previousElementSibling.getBoundingClientRect().bottom;
+        const below = win.document.querySelector('heading').getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+        check(frames[i].title + ' centers the bar between the intro and Research (' +
+          above.toFixed(1) + 'px above, ' + below.toFixed(1) + 'px below)', Math.abs(above - below) <= 1);
+        check(frames[i].title + ' starts with four text links on glass',
+          row.querySelector('.lg-tab-bar-glass[data-rim]') && linksIn(row).length === 4 &&
+          !linksIn(row).some(link => link.hasAttribute('data-selected')) &&
+          row.hasAttribute('data-hidden') && !row.querySelector('a svg'));
       });
       for (let i = 0; i < 4; i++) {
         show(i);
         await pause(550);
         rows.forEach((row, n) => {
-          const nav = row.parentElement;
-          const link = row.children[i];
-          const glass = nav.querySelector('.profile-lens.lg-glass[data-variant="clear"]');
+          const link = linksIn(row)[i];
+          const glass = row.querySelector('.lg-tab-lens');
           const a = link.getBoundingClientRect();
           const g = glass.getBoundingClientRect();
           const name = frames[n].title + ' / ' + link.textContent;
           const aligned = Math.abs(g.left + g.width / 2 - a.left - a.width / 2) < 1 &&
             Math.abs(g.top + g.height / 2 - a.top - a.height / 2) < 1;
           const win = frames[n].contentWindow;
-          check(name + ' fits its label, has a rim and leaves the link clickable',
-            aligned && g.width >= a.width && g.width <= a.width + 18 &&
-            glass.hasAttribute('data-rim') && win.getComputedStyle(glass).pointerEvents === 'none' &&
+          check(name + ' has a raised, centered lens and a clickable link',
+            aligned && g.width > a.width && g.height > a.height && !row.hasAttribute('data-hidden') &&
+            row.hasAttribute('data-lifted') && row.hasAttribute('data-lensing') &&
+            win.getComputedStyle(glass).pointerEvents === 'none' &&
             win.document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2)?.closest('a') === link);
-          const contained = Array.from(nav.querySelectorAll('canvas')).every(canvas => glass.contains(canvas));
-          check(name + ' stays within the page', contained && g.left >= 0 && g.right <= win.innerWidth &&
+          const label = link.querySelector('.lg-tab-text').getBoundingClientRect();
+          const neighbors = linksIn(row).filter(other => other !== link);
+          check(name + ' leaves neighboring labels uncovered', neighbors.every(other => {
+            const text = other.querySelector('.lg-tab-text').getBoundingClientRect();
+            return text.right <= g.left || text.left >= g.right;
+          }));
+          check(name + ' fits the label and lifted lens without overflow',
+            label.left >= a.left && label.right <= a.right &&
+            g.left >= 0 && g.right <= win.innerWidth &&
             win.document.documentElement.scrollWidth <= win.innerWidth);
         });
       }
-      show(-1);
-      check('Resting state releases every lens', rows.every(row => !row.parentElement.querySelector('.profile-lens')));
+      show(1, .42);
+      await pause(350);
+      rows.forEach((row, i) => {
+        const a = linksIn(row)[1].getBoundingClientRect();
+        const lens = row.querySelector('.lg-tab-lens').getBoundingClientRect();
+        check(frames[i].title + ' follows the cursor between Scholar and GitHub',
+          Math.abs(lens.left + lens.width / 2 - (a.left + a.width * .92)) < 1.1 &&
+          row.hasAttribute('data-lensing') && !row.hasAttribute('data-hidden'));
+        const win = frames[i].contentWindow;
+        linksIn(row)[1].dispatchEvent(new win.PointerEvent('pointerout', {
+          bubbles: true, pointerType: 'mouse', relatedTarget: win.document.body
+        }));
+      });
+      await pause(550);
+      check('Exit leaves the entire bar unselected', rows.every(row =>
+        !linksIn(row).some(link => link.hasAttribute('data-selected')) &&
+        row.hasAttribute('data-hidden') && !row.hasAttribute('data-lifted') && !row.hasAttribute('data-lensing')));
       results.dataset.testStatus = checks.every(check => check.ok) ? 'pass' : 'fail';
-      ['Rest', ...Array.from(rows[0].children, link => link.textContent)].forEach((label, i) => {
+      Array.from(linksIn(rows[0]), link => link.textContent).forEach((label, i) => {
         const button = document.createElement('button');
         button.textContent = label;
-        button.onclick = () => show(i - 1);
+        button.onclick = () => show(i);
         document.querySelector('#controls').append(button);
       });
     }

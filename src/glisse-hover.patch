@@ -1,0 +1,133 @@
+--- glisse/dist/index.js
++++ glisse/dist/index.js
+@@ -6658,4 +6658,6 @@
+ 	let settleFrame = 0;
+ 	let gesture = null;
++	const liftOnHover = ahead && bar.hasAttribute("data-lift-on-hover");
++	let hovering = false;
+ 	const state = {
+ 		x: 0,
+@@ -6686,5 +6688,5 @@
+ 		lens.style.setProperty("--lg-lift-y", String(sy));
+ 		row.style.transform = `scale(${1 / sx}, ${1 / sy}) translate(${-x + (sx - 1) * (inset + width / 2)}px, ${(sy - 1) * (inset + height / 2)}px)`;
+-		if (!gesture && lift < .01) delete bar.dataset.refracting;
++		if (!gesture && !hovering && lift < .01) delete bar.dataset.refracting;
+ 		mark();
+ 		if (lift > .01 !== lensing) {
+@@ -6710,5 +6712,5 @@
+ 	});
+ 	const move = (target, lifted, instant = false) => {
+-		const [slideStiffness, slideDamping, liftStiffness, liftDamping] = gesture ? DRAG : REST;
++		const [slideStiffness, slideDamping, liftStiffness, liftDamping] = gesture || hovering ? DRAG : REST;
+ 		x.tune(slideStiffness, slideDamping);
+ 		lift.tune(liftStiffness, liftDamping);
+@@ -6718,9 +6720,10 @@
+ 	const settle = (instant = false) => {
+ 		mark();
+-		if (gesture) return;
++		if (gesture || hovering) return;
+ 		const show = active >= 0;
+ 		if (show) delete bar.dataset.hidden;
+ 		else bar.dataset.hidden = "";
+ 		if (show) move(active * slot, false, instant || !shown);
++		else if (liftOnHover) move(state.x, false, instant);
+ 		shown = show;
+ 	};
+@@ -6734,4 +6737,5 @@
+ 		const old = gesture;
+ 		gesture = null;
++		hovering = false;
+ 		delete bar.dataset.lifted;
+ 		delete lens.dataset.pressed;
+@@ -6744,4 +6748,38 @@
+ 		bar.toggleAttribute("data-light", parseFloat(getComputedStyle(lens).getPropertyValue("--lg-lens-shine")) < 0);
+ 		backdrop?.refit();
++	};
++	const raiseLens = (event, box, scale, anchor) => {
++		bar.dataset.lifted = "";
++		bar.dataset.refracting = "";
++		delete bar.dataset.hidden;
++		lens.dataset.pressed = "";
++		light(event, box, scale);
++		// Start at the pointer on entry. Let the existing spring lift from rest.
++		if (!shown && liftOnHover) x.set(anchor, true);
++		move(anchor, true, !shown && !liftOnHover);
++		shown = true;
++	};
++	// Move the pressed lens continuously, with no selection, capture or activation.
++	const preview = (event) => {
++		if (gesture || event.pointerType !== "mouse" || event.buttons !== 0) return;
++		if (!event.target.closest(".lg-tab")) return;
++		if (!hovering) fit();
++		const box = bar.getBoundingClientRect();
++		const scale = box.width / bar.offsetWidth || 1;
++		const cursor = (event.clientX - box.left) / scale - padding - slot / 2;
++		const target = clamp$1(cursor, 0, slot * (tabs.length - 1));
++		if (!hovering) {
++			hovering = true;
++			raiseLens(event, box, scale, target);
++		} else {
++			move(target, true);
++			light(event, box, scale);
++		}
++	};
++	const endPreview = (event) => {
++		if (!hovering) return;
++		if (event.type === "pointerout" && bar.contains(event.relatedTarget) && event.relatedTarget?.closest?.(".lg-tab")) return;
++		release();
++		settle();
+ 	};
+ 	const onPointerDown = (event) => {
+@@ -6763,11 +6801,6 @@
+ 		};
+ 		suppressClick = false;
+-		bar.dataset.lifted = "";
+-		bar.dataset.refracting = "";
+-		delete bar.dataset.hidden;
+-		lens.dataset.pressed = "";
+-		light(event, box, gesture.scale);
+-		move(gesture.anchor, true, !shown);
+-		shown = true;
++		hovering = false;
++		raiseLens(event, box, gesture.scale, gesture.anchor);
+ 	};
+ 	const onPointerMove = (event) => {
+@@ -6811,5 +6844,5 @@
+ 		const index = tabs.indexOf(tab);
+ 		if (tab instanceof HTMLAnchorElement) {
+-			active = index;
++			active = liftOnHover ? -1 : index;
+ 			settle();
+ 		}
+@@ -6836,8 +6869,15 @@
+ 	const observer = new ResizeObserver(() => {
+ 		measure();
++		if (hovering) release();
+ 		if (!gesture) settle(true);
+ 	});
+ 	measure();
+ 	bar.dataset.ready = "";
++	if (liftOnHover) {
++		bar.addEventListener("pointerover", preview);
++		bar.addEventListener("pointermove", preview);
++		bar.addEventListener("pointerout", endPreview);
++		bar.addEventListener("focusin", endPreview);
++	}
+ 	bar.addEventListener("pointerdown", onPointerDown);
+ 	window.addEventListener("pointermove", onPointerMove);
+@@ -6851,5 +6891,5 @@
+ 	window.addEventListener("blur", reset);
+ 	observer.observe(bar);
+-	const ready = ahead ? rehearse$2(bar, options, bendsBackdrop, () => gesture ? -1 : active) : () => {};
++	const ready = ahead ? rehearse$2(bar, options, bendsBackdrop, () => gesture || hovering ? -1 : liftOnHover ? 0 : active) : () => {};
+ 	return {
+ 		setActive(index) {
+@@ -6883,4 +6923,8 @@
+ 				"under"
+ 			]) delete bar.dataset[key];
++			bar.removeEventListener("pointerover", preview);
++			bar.removeEventListener("pointermove", preview);
++			bar.removeEventListener("pointerout", endPreview);
++			bar.removeEventListener("focusin", endPreview);
+ 			bar.removeEventListener("pointerdown", onPointerDown);
+ 			window.removeEventListener("pointermove", onPointerMove);

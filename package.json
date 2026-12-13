@@ -2,7 +2,7 @@
   "name": "jiaqi-profile",
   "private": true,
   "scripts": {
-    "build": "esbuild src/profile-links.jsx --bundle --minify --format=iife --jsx=automatic --target=safari16,chrome110,firefox115 --outfile=profile-links.js",
+    "build": "patch -sf -o - node_modules/glisse/dist/index.js < src/glisse-hover.patch > node_modules/.glisse-hover.mjs && esbuild src/profile-links.jsx --alias:glisse=./node_modules/.glisse-hover.mjs --bundle --minify --format=iife --jsx=automatic --target=safari16,chrome110,firefox115 --outfile=profile-links.js",
     "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {

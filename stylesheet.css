@@ -44,119 +44,65 @@ heading {
 
 papertitle { font-weight: 600; }
 
-/* Bare links at rest; the glass lens appears only during interaction. */
+.profile-intro { padding: 2.5% 0 0; vertical-align: middle; }
+.profile-intro > p { margin-inline: 2.5%; }
+
+/* Split the intro's 2.5% bottom padding equally around the bar.
+   The 22px above matches the space before the Research heading. */
 .profile-links {
-  position: relative;
   display: flex;
-  width: max-content;
-  max-width: 100%;
-  margin: 22px auto 0;
-  padding: 6px;
-  border-radius: 999px;
-  font-size: 14px;
-  isolation: isolate;
-}
-.profile-links a {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
-  min-width: 0;
-  min-height: 40px;
-  padding: 0 12px;
-  border-radius: 999px;
+  align-items: center;
+  min-height: 52px;
+  margin: calc(22px + 1.25%) auto 1.25%;
+}
+.profile-links .lg-tab-bar {
+  --lg-tab-width: clamp(50px, 25vw - 11px, 116px);
+  --lg-tab-height: 40px;
+  /* Keep both hover and press clear of the neighboring Scholar label. */
+  --lg-lens-grow-x: 12px;
+  --lg-tab-selection: transparent;
+  --lg-tab-selected: #006edb;
+  --lg-muted: #35485a;
+}
+.profile-links .lg-tab-text { white-space: nowrap; }
+/* Adjacent hit areas meet along the full height of the row. */
+.profile-links .lg-tab:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.profile-links .lg-tab:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.profile-links .lg-tab:focus-visible { border-radius: 999px; }
+
+/* Plain links before React loads or if scripts are off. */
+.profile-links > a {
+  padding: 10px clamp(5px, 3vw, 12px);
   color: #35485a;
-  text-decoration: none;
-  white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
+  text-align: center;
 }
-.profile-links a > span {
-  display: inline-block;
-  pointer-events: none;
-  transition: transform 200ms cubic-bezier(.2, .9, .35, 1.35), color 120ms ease;
-}
-.profile-links a:focus-visible { outline: 2px solid #1769a5; outline-offset: 5px; }
-.profile-links > a:hover { background: #e7edf3; color: #006edb; }
-
-/* Leave room for Glisse to sample the whole raised lens, even at either end. */
-.profile-labels {
-  display: flex;
-  min-width: 0;
-  padding: 12px;
-  margin: -12px;
-  background: var(--page-background);
-}
-.profile-labels a { touch-action: pan-y pinch-zoom; }
-.profile-labels a.is-lensed > span {
-  color: #006edb;
-  transform: scale(1.055);
-}
-.profile-labels.is-pressed a.is-lensed > span { transform: scale(1.09); }
-
-.profile-links .profile-lens.lg-glass {
-  --lg-blur: 0px;
-  --lg-glass-bend: .95;
-  --lg-glass-dispersion: .55;
-  --lg-glass-clear: rgb(255 255 255 / .07);
-  --lg-edge: rgb(32 48 68 / .46);
-  --lg-rim-shine: .72;
-  position: absolute;
-  z-index: 1;
-  pointer-events: none;
-  top: calc(50% - 25px);
-  height: 50px;
-  border-radius: 999px;
-  translate: var(--pull-x, 0px) var(--pull-y, 0px);
-  box-sizing: content-box;
-  padding-inline: 5px;
-  margin-inline: -5px;
-  box-shadow: 0 6px 11px rgb(30 47 66 / .12), 0 1px 3px rgb(30 47 66 / .08);
-  transition: left 255ms cubic-bezier(.22, .9, .28, 1.06),
-              width 255ms cubic-bezier(.22, .9, .28, 1.06),
-              translate 160ms ease-out, scale 220ms cubic-bezier(.2, .85, .35, 1.45), opacity 140ms ease;
-  animation: lift 230ms cubic-bezier(.2, .85, .35, 1.25);
-}
-.profile-links .profile-lens[data-pressed] { scale: 1.065; }
-.profile-labels:has(a:focus-visible) + .profile-lens { translate: none; }
-.profile-links .profile-lens.is-leaving { animation: none; scale: .87; opacity: 0; }
-@keyframes lift {
-  from { scale: .85; opacity: 0; }
-}
+.profile-links > a:hover { color: #006edb; }
 
 @media (max-width: 480px) {
   body { margin: 18px 8px; font-size: 14px; }
   name { font-size: 30px; }
-  .profile-links { padding-inline: 0; }
-  .profile-links a { padding-inline: 9px; }
-  .profile-links .profile-lens.lg-glass {
-    padding-inline: 3px;
-    margin-inline: -3px;
-    --lg-glass-bend: .65;
+}
+@media (max-width: 500px) {
+  .profile-links .lg-tab-bar {
+    --lg-lens-grow-x: 16px;
+    --lg-lens-grow-y: 16px;
   }
-  .profile-links .profile-lens[data-pressed] { scale: 1.045; }
-  .profile-labels a.is-lensed > span { transform: scale(1.04); }
-  .profile-labels.is-pressed a.is-lensed > span { transform: scale(1.06); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .profile-links .profile-lens.lg-glass, .profile-links a > span {
-    transition: none;
-    animation: none;
+  .profile-links .lg-tab-text { font-size: 13px; }
+  /* Preserve the full name for assistive technology. */
+  .profile-links .scholar-prefix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .profile-links .profile-labels a.is-lensed > span { transform: none; }
-  .profile-links .profile-lens.lg-glass { translate: none; scale: 1; }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .profile-links .profile-lens { display: none; }
-  .profile-links a.is-lensed { background: #e7edf3; }
-}
-@media (forced-colors: active) {
-  .profile-links .profile-lens { display: none; }
-  .profile-links a, .profile-labels a.is-lensed > span { color: LinkText; }
-  .profile-links a:focus-visible { outline-color: Highlight; }
+@media (forced-colors: active), (prefers-reduced-transparency: reduce), print {
+  .profile-links .lg-tab-bar > [aria-hidden="true"] { display: none; }
+  .profile-links .lg-tab-bar a.lg-tab { color: LinkText; }
+  .profile-links .lg-tab-bar { forced-color-adjust: auto; }
 }
 @media print {
   body { background: #fff; margin: 0; }
-  .profile-links .profile-lens { display: none; }
-  .profile-labels { background: none; }
 }
