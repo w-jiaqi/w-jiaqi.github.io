@@ -7,7 +7,7 @@
   <style>
     body { margin: 16px; font: 14px system-ui; background: #e9edf1; color: #15212c; }
     h1 { font-size: 20px; }
-    iframe { display: block; height: 180px; border: 0; pointer-events: none; }
+    iframe { display: block; height: 108px; border: 0; pointer-events: none; }
     button { padding: 5px 10px; margin: 0 6px 12px 0; font: inherit; }
     #results { white-space: pre-wrap; }
   </style>
@@ -15,11 +15,12 @@
 <body>
   <h1>Glisse lens checks</h1>
   <div id="controls"></div>
-  <iframe title="Desktop" width="720" src="../index.html"></iframe>
+  <iframe title="Light desktop" style="color-scheme: light" width="720" src="../index.html"></iframe>
+  <iframe title="Dark desktop" style="color-scheme: dark" width="720" src="../index.html"></iframe>
   <p>Phone widths</p>
-  <iframe title="Phone" width="402" src="../index.html"></iframe>
+  <iframe title="Dark phone" style="color-scheme: dark" width="402" src="../index.html"></iframe>
   <br>
-  <iframe title="Small phone" width="320" src="../index.html"></iframe>
+  <iframe title="Light small phone" style="color-scheme: light" width="320" src="../index.html"></iframe>
   <pre id="results" role="status">Loading…</pre>
   <script>
     const frames = Array.from(document.querySelectorAll('iframe'));
@@ -33,6 +34,21 @@
 
     // Glisse briefly appends an inert copy while warming up its lens.
     const linksIn = row => [...row.querySelectorAll(':scope > .lg-tab-labels > a.lg-tab')];
+
+    // Wait for the spring to settle before measuring, even on slower renderers.
+    async function waitForLens(rows, index, fraction = 0) {
+      const deadline = performance.now() + 2500;
+      while (performance.now() < deadline) {
+        if (rows.every(row => {
+          const target = linksIn(row)[index].getBoundingClientRect();
+          const lens = row.querySelector('.lg-tab-lens');
+          const rect = lens.getBoundingClientRect();
+          return Number(lens.style.getPropertyValue('--lg-lift')) > .995 &&
+            Math.abs(rect.left + rect.width / 2 - target.left - target.width * (.5 + fraction)) < 1;
+        })) return;
+        await pause(20);
+      }
+    }
 
     function show(index, fraction = 0) {
       for (const frame of frames) {
@@ -59,7 +75,18 @@
       rows.forEach((row, i) => {
         const nav = row.parentElement;
         const win = frames[i].contentWindow;
-        win.scrollTo(0, nav.getBoundingClientRect().top + win.scrollY - 64);
+        const dark = frames[i].style.colorScheme === 'dark';
+        const glass = win.getComputedStyle(row.querySelector(':scope > .lg-tab-bar-glass'));
+        const shine = Number(glass.getPropertyValue('--lg-lens-shine'));
+        const channels = color => color.match(/[\d.]+/g).map(Number);
+        const background = channels(win.getComputedStyle(win.document.body).backgroundColor).slice(0, 3);
+        const label = channels(win.getComputedStyle(linksIn(row)[0]).color).slice(0, 3);
+        const [, , , tint = 1] = channels(glass.backgroundColor);
+        check(frames[i].title + ' uses the requested page and glass appearance',
+          win.matchMedia('(prefers-color-scheme: dark)').matches === dark &&
+          (dark ? shine > 0 && Math.max(...background) < 64 && Math.min(...label) > 160 && tint < .1 :
+                  shine < 0 && Math.min(...background) > 220 && Math.max(...label) < 110));
+        win.scrollTo(0, nav.getBoundingClientRect().top + win.scrollY - (win.innerHeight - nav.offsetHeight) / 2);
         const above = row.getBoundingClientRect().top - nav.previousElementSibling.getBoundingClientRect().bottom;
         const below = win.document.querySelector('heading').getBoundingClientRect().top - row.getBoundingClientRect().bottom;
         check(frames[i].title + ' centers the bar between the intro and Research (' +
@@ -69,9 +96,13 @@
           !linksIn(row).some(link => link.hasAttribute('data-selected')) &&
           row.hasAttribute('data-hidden') && !row.querySelector('a svg'));
       });
+      // Glisse clears hover on resize. Let its initial ResizeObserver run first.
+      if (!document.hidden) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }
       for (let i = 0; i < 4; i++) {
         show(i);
-        await pause(550);
+        await waitForLens(rows, i);
         rows.forEach((row, n) => {
           const link = linksIn(row)[i];
           const glass = row.querySelector('.lg-tab-lens');
@@ -99,7 +130,7 @@
         });
       }
       show(1, .42);
-      await pause(350);
+      await waitForLens(rows, 1, .42);
       rows.forEach((row, i) => {
         const a = linksIn(row)[1].getBoundingClientRect();
         const lens = row.querySelector('.lg-tab-lens').getBoundingClientRect();

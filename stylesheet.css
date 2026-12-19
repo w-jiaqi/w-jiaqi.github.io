@@ -1,6 +1,11 @@
 :root {
+  color-scheme: light dark;
   --page-background: #f7f8fa;
-  color-scheme: light;
+  --page-text: #24262a;
+  --link: #405b72;
+  --link-hover: #1670a1;
+  --profile-text: #35485a;
+  --profile-accent: #006edb;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -10,7 +15,7 @@
 body {
   margin: 16px 12px;
   background: var(--page-background);
-  color: #24262a;
+  color: var(--page-text);
   font-size: 14px;
   line-height: 1.4;
 }
@@ -22,12 +27,12 @@ td, th, tr, p, a {
 }
 
 a {
-  color: #405b72;
+  color: var(--link);
   text-decoration: none;
 }
 
-a:hover { color: #1670a1; }
-a:focus-visible { outline: 2px solid #1670a1; outline-offset: 4px; border-radius: 3px; }
+a:hover { color: var(--link-hover); }
+a:focus-visible { outline: 2px solid var(--link-hover); outline-offset: 4px; border-radius: 3px; }
 strong { font-weight: 600; }
 
 name {
@@ -62,8 +67,8 @@ papertitle { font-weight: 600; }
   /* Keep both hover and press clear of the neighboring Scholar label. */
   --lg-lens-grow-x: 12px;
   --lg-tab-selection: transparent;
-  --lg-tab-selected: #006edb;
-  --lg-muted: #35485a;
+  --lg-tab-selected: var(--profile-accent);
+  --lg-muted: var(--profile-text);
 }
 .profile-links .lg-tab-text { white-space: nowrap; }
 /* Adjacent hit areas meet along the full height of the row. */
@@ -74,10 +79,34 @@ papertitle { font-weight: 600; }
 /* Plain links before React loads or if scripts are off. */
 .profile-links > a {
   padding: 10px clamp(5px, 3vw, 12px);
-  color: #35485a;
+  color: var(--profile-text);
   text-align: center;
 }
-.profile-links > a:hover { color: #006edb; }
+.profile-links > a:hover { color: var(--profile-accent); }
+
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --page-background: #232426;
+    --page-text: #d9dbdf;
+    --link: #a2bcd2;
+    --link-hover: #b6dcff;
+    --profile-text: #c3d2df;
+    --profile-accent: #92cbff;
+  }
+
+  /* Let the page show through the bar, with a little more light on the moving lens. */
+  .profile-links .lg-tab-bar {
+    --lg-field-glass: rgb(255 255 255 / .04);
+    --lg-field-gain: 1;
+    --lg-field-saturate: 1.1;
+    --lg-field-shine: .14;
+    --lg-field-outline: rgb(255 255 255 / .045);
+    --lg-field-shade: transparent;
+    --lg-drop: rgb(0 0 0 / .14);
+    --lg-lens-drop: rgb(0 0 0 / .22);
+    --lg-ring: var(--profile-accent);
+  }
+}
 
 @media (max-width: 480px) {
   body { margin: 18px 8px; font-size: 14px; }
@@ -104,5 +133,6 @@ papertitle { font-weight: 600; }
   .profile-links .lg-tab-bar { forced-color-adjust: auto; }
 }
 @media print {
+  :root { color-scheme: light; }
   body { background: #fff; margin: 0; }
 }
